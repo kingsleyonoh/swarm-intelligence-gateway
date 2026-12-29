@@ -100,8 +100,8 @@ export class MirofishDataClient {
         log.warn({ simulationId, declaredLength, maxBytes: MAX_ACTION_LOG_BYTES }, 'MiroFish action log file exceeds size limit');
         return [];
       }
-      const text = await response.body.text();
-      if (Buffer.byteLength(text, 'utf8') > MAX_ACTION_LOG_BYTES) {
+      const text = await readBodyWithLimit(response.body, MAX_ACTION_LOG_BYTES);
+      if (text === null) {
         log.warn({ simulationId, maxBytes: MAX_ACTION_LOG_BYTES }, 'MiroFish action log body exceeds size limit');
         return [];
       }
@@ -118,4 +118,39 @@ export class MirofishDataClient {
       return [];
     }
   }
+}
+
+interface LimitReadableBody {
+  [Symbol.asyncIterator](): AsyncIterator<Buffer | Uint8Array | string>;
+  destroy?: (err?: Error) => void;
+  dump?: () => Promise<void>;
+}
+
+/** Stream response chunks while enforcing a hard byte cap before buffering the full body. */
+async function readBodyWithLimit(
+  body: LimitReadableBody,
+  maxBytes: number,
+): Promise<string | null> {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+
+  for await (const chunk of body) {
+    const buf = Buffer.isBuffer(chunk)
+      ? chunk
+      : typeof chunk === 'string'
+        ? Buffer.from(chunk, 'utf8')
+        : Buffer.from(chunk);
+    totalBytes += buf.byteLength;
+    if (totalBytes > maxBytes) {
+      if (typeof body.destroy === 'function') {
+        body.destroy();
+      } else if (typeof body.dump === 'function') {
+        await body.dump();
+      }
+      return null;
+    }
+    chunks.push(buf);
+  }
+
+  return Buffer.concat(chunks, totalBytes).toString('utf8');
 }

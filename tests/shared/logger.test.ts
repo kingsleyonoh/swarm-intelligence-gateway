@@ -81,6 +81,11 @@ describe('createChildLogger', () => {
       {
         req: { headers: { authorization: 'Bearer secret', 'x-api-key': 'sig_secret' } },
         ctx: { apiKey: 'sk-secret-value', password: 'pw', token: 'tok' },
+        apiKey: 'top-level-api-key',
+        token: 'top-level-token',
+        secret: 'top-level-secret',
+        password: 'top-level-password',
+        authorization: 'Bearer top-level-auth',
       },
       'test',
     );
@@ -88,6 +93,11 @@ describe('createChildLogger', () => {
     expect(output).not.toContain('sk-secret-value');
     expect(output).not.toContain('sig_secret');
     expect(output).not.toContain('Bearer secret');
+    expect(output).not.toContain('top-level-api-key');
+    expect(output).not.toContain('top-level-token');
+    expect(output).not.toContain('top-level-secret');
+    expect(output).not.toContain('top-level-password');
+    expect(output).not.toContain('top-level-auth');
     expect(output).toContain('[REDACTED]');
   });
 });

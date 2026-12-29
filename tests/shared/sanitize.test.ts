@@ -20,6 +20,12 @@ describe('sanitize helpers', () => {
     expect(clean).toContain('[REDACTED]');
   });
 
+  it('redacts password-only Redis URLs without username', () => {
+    const clean = sanitizeSecretText('connect failed: redis://:onlysecret@redis.local:6379');
+    expect(clean).not.toContain('onlysecret');
+    expect(clean).toContain('redis://[REDACTED]:[REDACTED]@redis.local:6379');
+  });
+
   it('truncates long strings and collapses newlines', () => {
     const raw = `line1\nline2\t${'a'.repeat(500)}`;
     const clean = sanitizeSecretText(raw, 50);

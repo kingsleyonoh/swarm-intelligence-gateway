@@ -70,6 +70,9 @@ const mocks = vi.hoisted(() => {
   const dbInsert = vi.fn();
   const dbUpdate = vi.fn();
 
+  // Ecosystem event publisher mock
+  const publishEvent = vi.fn().mockResolvedValue(undefined);
+
   return {
     generateOntology,
     pollTask,
@@ -86,6 +89,7 @@ const mocks = vi.hoisted(() => {
     dbSelect,
     dbInsert,
     dbUpdate,
+    publishEvent,
   };
 });
 
@@ -109,6 +113,12 @@ vi.mock('../../src/mirofish/client.js', () => ({
 
 vi.mock('../../src/memory/graph-ingest.js', () => ({
   storeMirofishGraph: vi.fn(),
+}));
+
+vi.mock('../../src/ecosystem/events.js', () => ({
+  notificationPublisher: {
+    publish: mocks.publishEvent,
+  },
 }));
 
 // Mock DB module
@@ -476,7 +486,7 @@ describe('runSimulation', () => {
   // ── Failure path preserves original error ────────────────────────
 
   describe('catch block resilience', () => {
-    it('should fail closed when MIROFISH_API_URL is unset', async () => {
+    it('should fail closed without inserting a row when MIROFISH_API_URL is unset (direct call)', async () => {
       mockEnv.MIROFISH_API_URL = undefined;
 
       await expect(
@@ -485,6 +495,63 @@ describe('runSimulation', () => {
           tenantId: 'tenant-001',
         }),
       ).rejects.toThrow(/MIROFISH_API_URL is required/i);
+
+      expect(mocks.dbInsert).not.toHaveBeenCalled();
+      expect(mocks.dbUpdate).not.toHaveBeenCalled();
+      expect(mocks.publishEvent).not.toHaveBeenCalled();
+    });
+
+    it('should transition worker-provided simulationId to failed and emit simulation.failed when MIROFISH_API_URL is unset', async () => {
+      mockEnv.MIROFISH_API_URL = undefined;
+      let selectCallCount = 0;
+      mocks.dbSelect.mockImplementation(() => ({
+        from: vi.fn().mockReturnValue({
+          where: vi.fn().mockImplementation(() => {
+            selectCallCount++;
+            if (selectCallCount === 1) {
+              return Promise.resolve([testScenario()]);
+            }
+            return Promise.resolve([{ id: 'worker-sim-001' }]);
+          }),
+        }),
+      }));
+
+      const updatePayloads: Array<Record<string, unknown>> = [];
+      mocks.dbUpdate.mockImplementation(() => ({
+        set: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+          updatePayloads.push(payload);
+          return {
+            where: vi.fn().mockResolvedValue([{ id: 'worker-sim-001' }]),
+          };
+        }),
+      }));
+
+      await expect(
+        runSimulation({
+          simulationId: 'worker-sim-001',
+          scenarioId: 'scenario-001',
+          tenantId: 'tenant-001',
+        }),
+      ).rejects.toThrow(/MIROFISH_API_URL is required/i);
+
+      expect(mocks.dbInsert).not.toHaveBeenCalled();
+      expect(updatePayloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            status: SIMULATION_STATUS.FAILED,
+            errorMessage: expect.stringMatching(/MIROFISH_API_URL is required/i),
+          }),
+        ]),
+      );
+      expect(mocks.publishEvent).toHaveBeenCalledWith(
+        'simulation.failed',
+        'tenant-001',
+        expect.objectContaining({
+          simulationId: 'worker-sim-001',
+          scenarioId: 'scenario-001',
+          error: expect.stringMatching(/MIROFISH_API_URL is required/i),
+        }),
+      );
     });
 
     it('should propagate the original pipeline error even if failSimulation DB write fails', async () => {

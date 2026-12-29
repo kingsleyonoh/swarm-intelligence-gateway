@@ -92,7 +92,7 @@ export async function readIntelligence(): Promise<IntelligencePayload> {
  * Returns top MAX_STORIES sorted by currentScore descending.
  */
 async function readStories(redis: Redis): Promise<StoryTrack[]> {
-  const keys: string[] = [];
+  const keySet = new Set<string>();
   let cursor = '0';
 
   do {
@@ -105,15 +105,15 @@ async function readStories(redis: Redis): Promise<StoryTrack[]> {
     );
     cursor = nextCursor;
     for (const key of batch) {
-      if (keys.length >= MAX_SCANNED_KEYS) break;
-      keys.push(key);
+      if (keySet.size >= MAX_SCANNED_KEYS) break;
+      keySet.add(key);
     }
-  } while (cursor !== '0' && keys.length < MAX_SCANNED_KEYS);
+  } while (cursor !== '0' && keySet.size < MAX_SCANNED_KEYS);
 
-  if (keys.length === 0) return [];
+  if (keySet.size === 0) return [];
 
   const pipeline = redis.pipeline();
-  for (const key of keys) {
+  for (const key of keySet) {
     pipeline.hgetall(key);
   }
   const results = await pipeline.exec();

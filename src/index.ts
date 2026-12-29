@@ -75,8 +75,8 @@ export interface ShutdownResources {
  *   5. Redis `closeRedis()` — QUIT the shared ioredis client
  *   6. PostgreSQL `closeDb()` — drain the connection pool
  *
- * On error, exits with code 1 (short-circuit on first failure — remaining
- * resources will be reaped by the OS when the process dies).
+ * Continues running all remaining cleanup steps even if an earlier step
+ * throws, then exits with code 1 on errors (or `forcedExitCode ?? 0` otherwise).
  */
 export function createShutdownHandler(resources: ShutdownResources) {
   let shuttingDown = false;
@@ -223,12 +223,12 @@ export async function main(): Promise<void> {
       { error: sanitizeErrorMessage(err) },
       'Uncaught exception',
     );
-    void shutdown('uncaughtException');
+    void shutdown('uncaughtException', 1);
   });
   process.on('unhandledRejection', (reason) => {
     captureError(reason, { source: 'unhandledRejection' });
     logger.fatal({ reason: sanitizeErrorMessage(reason) }, 'Unhandled rejection');
-    void shutdown('unhandledRejection');
+    void shutdown('unhandledRejection', 1);
   });
 
   // 7. Start Fastify server

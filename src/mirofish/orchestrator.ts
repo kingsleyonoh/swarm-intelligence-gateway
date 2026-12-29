@@ -106,6 +106,11 @@ export async function runSimulation(
       );
     }
 
+    // Validate before inserting so direct runs never leave orphaned queued rows.
+    if (!env.MIROFISH_API_URL) {
+      throw new Error('MIROFISH_API_URL is required to run simulations');
+    }
+
     const [simulation] = await db
       .insert(simulations)
       .values({
@@ -123,15 +128,16 @@ export async function runSimulation(
     log.info({ simulationId, scenarioId }, 'Simulation record created');
   }
 
-  if (!env.MIROFISH_API_URL) {
-    throw new Error('MIROFISH_API_URL is required to run simulations');
-  }
-
-  const mirofishClient = new MirofishClient(env.MIROFISH_API_URL);
-
-  const config: MirofishConfig = { agentCount, roundCount, llmProvider };
-
   try {
+    // Checked inside try so worker-provided simulationId rows transition to failed.
+    if (!env.MIROFISH_API_URL) {
+      throw new Error('MIROFISH_API_URL is required to run simulations');
+    }
+
+    const mirofishClient = new MirofishClient(env.MIROFISH_API_URL);
+
+    const config: MirofishConfig = { agentCount, roundCount, llmProvider };
+
     // ── Step 4: Graph Build Phase ─────────────────────────────────────
 
     await updateSimulationStatus(simulationId, tenantId, SIMULATION_STATUS.GRAPH_BUILDING);

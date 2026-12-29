@@ -386,6 +386,26 @@ describe('MirofishClient', () => {
       );
     });
 
+    it('should forward custom timeoutMs option to requestWithRetry', async () => {
+      const customClient = new MirofishClient('http://localhost:5000', {
+        maxRetries: 1,
+        retryBaseDelayMs: 1,
+        timeoutMs: 4321,
+      });
+      mocks.request.mockResolvedValue(mockResponse(200, { report: 'ok' }));
+
+      await customClient.getReport('sim-001');
+
+      expect(mocks.request).toHaveBeenCalledWith(
+        'http://localhost:5000/api/report/by-simulation/sim-001',
+        expect.objectContaining({
+          headersTimeout: 4321,
+          bodyTimeout: 4321,
+          signal: expect.any(AbortSignal),
+        }),
+      );
+    });
+
     it('should reject 3xx redirect responses instead of following them', async () => {
       mocks.request.mockResolvedValue({
         statusCode: 302,

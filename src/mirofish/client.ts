@@ -37,6 +37,7 @@ export class MirofishClient {
     this.retry = {
       maxRetries: options.maxRetries ?? 3,
       retryBaseDelayMs: options.retryBaseDelayMs ?? 1000,
+      timeoutMs: options.timeoutMs,
     };
     const adapter = { request: this.request.bind(this) };
     this.poller = new MirofishPoller(adapter, {

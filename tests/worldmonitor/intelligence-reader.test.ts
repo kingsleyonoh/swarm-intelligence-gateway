@@ -184,6 +184,29 @@ describe('readIntelligence', () => {
     expect(result.forecasts[1].signalCount).toBe(1);
   });
 
+  it('should deduplicate keys returned across multiple SCAN cursor pages', async () => {
+    mocks.redisScan
+      .mockResolvedValueOnce(['42', ['story:track:v1:dup', 'story:track:v1:unique1']])
+      .mockResolvedValueOnce(['0', ['story:track:v1:dup', 'story:track:v1:unique2']]);
+    mocks.pipelineExec.mockResolvedValueOnce([
+      [null, storyHash({ title: 'Dup', currentScore: '80' })],
+      [null, storyHash({ title: 'Unique 1', currentScore: '90' })],
+      [null, storyHash({ title: 'Unique 2', currentScore: '70' })],
+    ]);
+    mocks.redisLrange.mockResolvedValue([]);
+
+    const result = await readIntelligence();
+
+    expect(mocks.redisScan).toHaveBeenCalledTimes(2);
+    expect(mocks.pipelineHgetall).toHaveBeenCalledTimes(3);
+    expect(mocks.pipelineHgetall.mock.calls.map(([k]) => k)).toEqual([
+      'story:track:v1:dup',
+      'story:track:v1:unique1',
+      'story:track:v1:unique2',
+    ]);
+    expect(result.stories.map((s) => s.title)).toEqual(['Unique 1', 'Dup', 'Unique 2']);
+  });
+
   it('should return empty arrays on connection error', async () => {
     mocks.redisConnect.mockRejectedValue(new Error('ECONNREFUSED'));
 
