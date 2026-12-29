@@ -13,6 +13,8 @@
  * X-Webhook-Secret header.
  */
 
+import crypto from 'node:crypto';
+
 import { and, desc, eq, lt, or } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 
@@ -29,6 +31,12 @@ import { SCENARIO_SOURCE } from '../../config/constants.js';
 import { env } from '../../config/env.js';
 import { parseSimPackage } from '../../worldmonitor/parser.js';
 import { authGuard, requireTenant } from '../middleware/auth.js';
+
+function webhookSecretsMatch(provided: string, expected: string): boolean {
+  const providedDigest = crypto.createHash('sha256').update(provided).digest();
+  const expectedDigest = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(providedDigest, expectedDigest);
+}
 
 // ── Routes ─────────────────────────────────────────────────────────────
 
@@ -99,13 +107,13 @@ export async function scenarioRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const tenant = requireTenant(request);
 
-      // Optional Webhook Engine secret verification
+      // Optional Webhook Engine secret verification (constant-time)
       if (env.WEBHOOK_SECRET) {
         const header = request.headers['x-webhook-secret'];
         const provided =
           typeof header === 'string' ? header : Array.isArray(header) ? header[0] : undefined;
 
-        if (!provided || provided !== env.WEBHOOK_SECRET) {
+        if (!provided || !webhookSecretsMatch(provided, env.WEBHOOK_SECRET)) {
           throw new UnauthorizedError('Invalid or missing webhook secret');
         }
       }

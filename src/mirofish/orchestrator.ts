@@ -8,6 +8,7 @@ import { scenarios, simulations } from '../db/schema/tables.js';
 import { ConflictError, NotFoundError } from '../shared/errors.js';
 import { db } from '../shared/db.js';
 import { createChildLogger } from '../shared/logger.js';
+import { sanitizeErrorMessage } from '../shared/sanitize.js';
 import { generateSeedDocument } from '../transformer/seed-document.js';
 import { storeMirofishGraph } from '../memory/graph-ingest.js';
 
@@ -105,6 +106,11 @@ export async function runSimulation(
       );
     }
 
+    // Validate before inserting so direct runs never leave orphaned queued rows.
+    if (!env.MIROFISH_API_URL) {
+      throw new Error('MIROFISH_API_URL is required to run simulations');
+    }
+
     const [simulation] = await db
       .insert(simulations)
       .values({
@@ -122,13 +128,16 @@ export async function runSimulation(
     log.info({ simulationId, scenarioId }, 'Simulation record created');
   }
 
-  const mirofishClient = new MirofishClient(
-    env.MIROFISH_API_URL ?? 'http://127.0.0.1:5000',
-  );
-
-  const config: MirofishConfig = { agentCount, roundCount, llmProvider };
-
   try {
+    // Checked inside try so worker-provided simulationId rows transition to failed.
+    if (!env.MIROFISH_API_URL) {
+      throw new Error('MIROFISH_API_URL is required to run simulations');
+    }
+
+    const mirofishClient = new MirofishClient(env.MIROFISH_API_URL);
+
+    const config: MirofishConfig = { agentCount, roundCount, llmProvider };
+
     // ── Step 4: Graph Build Phase ─────────────────────────────────────
 
     await updateSimulationStatus(simulationId, tenantId, SIMULATION_STATUS.GRAPH_BUILDING);
@@ -268,7 +277,7 @@ export async function runSimulation(
 
     return simulationId;
   } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : String(err);
+    const errorMessage = sanitizeErrorMessage(err, 1000);
     log.error({ simulationId, tenantId, error: errorMessage }, 'Simulation pipeline failed');
 
     try {
@@ -279,7 +288,7 @@ export async function runSimulation(
           simulationId,
           tenantId,
           originalError: errorMessage,
-          failUpdateError: (failErr as Error).message,
+          failUpdateError: sanitizeErrorMessage(failErr),
         },
         'Failed to persist failed simulation status — original error preserved',
       );

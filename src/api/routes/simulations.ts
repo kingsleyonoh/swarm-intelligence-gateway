@@ -31,11 +31,11 @@ const createSimulationSchema = z.object({
   scenarioId: z.string().uuid(),
   agentCount: z.coerce.number().int().min(1).max(100000).optional(),
   roundCount: z.coerce.number().int().min(1).max(100).optional(),
-  llmProvider: z.string().optional(),
+  llmProvider: z.string().trim().min(1).max(100).optional(),
 });
 
 const listSimulationsSchema = paginationSchema.extend({
-  status: z.string().optional(),
+  status: z.string().trim().min(1).max(50).optional(),
 });
 
 // ── Routes ─────────────────────────────────────────────────────────────

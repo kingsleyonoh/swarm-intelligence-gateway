@@ -74,4 +74,39 @@ describe('EcosystemEventPublisher', () => {
     await expect(publisher.publish('simulation.failed', 'tenant-1', {}))
       .rejects.toThrow(/NOTIFICATION_HUB_URL and NOTIFICATION_HUB_API_KEY/);
   });
+
+  it('rejects non-HTTP(S) notification hub URLs', async () => {
+    const publisher = new EcosystemEventPublisher({
+      enabled: true,
+      baseUrl: 'file:///etc/passwd',
+      apiKey: 'test-key',
+    });
+
+    await expect(publisher.publish('simulation.failed', 'tenant-1', {}))
+      .rejects.toThrow(/http: or https:/i);
+  });
+
+  it('rejects 3xx redirect responses from the notification hub', async () => {
+    const redirectServer = createServer((_request, response) => {
+      response.statusCode = 302;
+      response.setHeader('location', 'http://127.0.0.1:1/steal');
+      response.end();
+    });
+    await new Promise<void>((resolve) => redirectServer.listen(0, '127.0.0.1', resolve));
+    const address = redirectServer.address();
+    if (!address || typeof address === 'string') throw new Error('Redirect server did not bind');
+    try {
+      const publisher = new EcosystemEventPublisher({
+        enabled: true,
+        baseUrl: `http://127.0.0.1:${address.port}`,
+        apiKey: 'test-key',
+      });
+      await expect(publisher.publish('simulation.completed', 'tenant-1', {}))
+        .rejects.toThrow(/redirect rejected/i);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        redirectServer.close((error) => error ? reject(error) : resolve()),
+      );
+    }
+  });
 });

@@ -408,4 +408,41 @@ describe('parseSimPackage', () => {
     delete raw.timestamp;
     expect(() => parseSimPackage(raw)).toThrow();
   });
+
+  // ── Payload bounds ──────────────────────────────────────────────────
+
+  it('should reject oversized entities array above the hard safety cap', () => {
+    const raw = validPackage();
+    raw.entities = Array.from({ length: 501 }, (_, i) => ({
+      name: `Entity ${i}`,
+      class: 'state_actor',
+      stance: 'neutral',
+      objectives: [],
+      constraints: [],
+      relationships: [],
+    }));
+    expect(() => parseSimPackage(raw)).toThrow(/entities exceeds maximum/i);
+  });
+
+  it('should reject oversized selectedTheaters array', () => {
+    const raw = validPackage();
+    raw.selectedTheaters = Array.from({ length: 101 }, (_, i) => ({
+      label: `Theater ${i}`,
+      region: 'Global',
+      stateKind: 'conflict',
+      rankingScore: 0.5,
+    }));
+    expect(() => parseSimPackage(raw)).toThrow(/selectedTheaters exceeds maximum/i);
+  });
+
+  it('should reject oversized eventSeeds array', () => {
+    const raw = validPackage();
+    raw.eventSeeds = Array.from({ length: 201 }, (_, i) => ({
+      type: 'event',
+      summary: `Seed ${i}`,
+      timing: 'near-term',
+      strength: 0.5,
+    }));
+    expect(() => parseSimPackage(raw)).toThrow(/eventSeeds exceeds maximum/i);
+  });
 });

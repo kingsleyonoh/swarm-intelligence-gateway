@@ -48,24 +48,31 @@ function normalizeStance(value: string | null): StanceCategory {
   return 'neutral';
 }
 
-function stancePercentages(profiles: Array<{ stance: string | null }>): Record<StanceCategory, number> {
+function stancePercentagesFromGroups(
+  groups: Array<{ stance: string | null; count: number | string }>,
+): { total: number; stances: Record<StanceCategory, number> } {
   const counts: Record<StanceCategory, number> = {
     escalate: 0, de_escalate: 0, uncertain: 0, neutral: 0,
   };
-  for (const profile of profiles) counts[normalizeStance(profile.stance)]++;
-  if (profiles.length === 0) return counts;
+  let total = 0;
+  for (const group of groups) {
+    const groupCount = Number(group.count) || 0;
+    counts[normalizeStance(group.stance)] += groupCount;
+    total += groupCount;
+  }
+  if (total === 0) return { total: 0, stances: counts };
 
   const percentages = (Object.keys(counts) as StanceCategory[]).reduce((result, category) => {
-    result[category] = Math.round((counts[category] / profiles.length) * 100);
+    result[category] = Math.round((counts[category] / total) * 100);
     return result;
   }, { ...counts });
-  const sum = Object.values(percentages).reduce((total, value) => total + value, 0);
+  const sum = Object.values(percentages).reduce((acc, value) => acc + value, 0);
   if (sum !== 100) {
     const largest = (Object.keys(counts) as StanceCategory[])
       .reduce((current, category) => counts[category] > counts[current] ? category : current, 'neutral');
     percentages[largest] += 100 - sum;
   }
-  return percentages;
+  return { total, stances: percentages };
 }
 
 // ── Routes ─────────────────────────────────────────────────────────────
@@ -164,20 +171,19 @@ export async function agentDataRoutes(app: FastifyInstance): Promise<void> {
 
       await verifySimulation(simId, tenant.id);
 
-      const profiles = await db
+      const stanceGroups = await db
         .select({
           stance: agentProfiles.stance,
+          count: count(),
         })
         .from(agentProfiles)
         .where(and(
           eq(agentProfiles.simulationId, simId),
           eq(agentProfiles.tenantId, tenant.id),
-        ));
+        ))
+        .groupBy(agentProfiles.stance);
 
-      return reply.send({
-        total: profiles.length,
-        stances: stancePercentages(profiles),
-      });
+      return reply.send(stancePercentagesFromGroups(stanceGroups));
     },
   );
 }

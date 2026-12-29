@@ -37,6 +37,7 @@ export class MirofishClient {
     this.retry = {
       maxRetries: options.maxRetries ?? 3,
       retryBaseDelayMs: options.retryBaseDelayMs ?? 1000,
+      timeoutMs: options.timeoutMs,
     };
     const adapter = { request: this.request.bind(this) };
     this.poller = new MirofishPoller(adapter, {
@@ -86,7 +87,7 @@ export class MirofishClient {
 
   async getReport(simulationId: string): Promise<SimulationReportResponse> {
     const response = await this.request<Record<string, unknown>>(
-      `/api/report/by-simulation/${simulationId}`,
+      `/api/report/by-simulation/${encodeURIComponent(simulationId)}`,
       { method: 'GET' },
     );
     const data = unwrap(response);
@@ -152,5 +153,8 @@ function unwrap(response: Record<string, unknown>): Record<string, unknown> {
 }
 
 export function createConfiguredMirofishClient(options?: MirofishClientOptions): MirofishClient {
-  return new MirofishClient(env.MIROFISH_API_URL ?? 'http://127.0.0.1:5000', options);
+  if (!env.MIROFISH_API_URL) {
+    throw new Error('MIROFISH_API_URL is required to connect to MiroFish');
+  }
+  return new MirofishClient(env.MIROFISH_API_URL, options);
 }

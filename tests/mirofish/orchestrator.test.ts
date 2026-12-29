@@ -70,6 +70,9 @@ const mocks = vi.hoisted(() => {
   const dbInsert = vi.fn();
   const dbUpdate = vi.fn();
 
+  // Ecosystem event publisher mock
+  const publishEvent = vi.fn().mockResolvedValue(undefined);
+
   return {
     generateOntology,
     pollTask,
@@ -86,6 +89,7 @@ const mocks = vi.hoisted(() => {
     dbSelect,
     dbInsert,
     dbUpdate,
+    publishEvent,
   };
 });
 
@@ -111,6 +115,12 @@ vi.mock('../../src/memory/graph-ingest.js', () => ({
   storeMirofishGraph: vi.fn(),
 }));
 
+vi.mock('../../src/ecosystem/events.js', () => ({
+  notificationPublisher: {
+    publish: mocks.publishEvent,
+  },
+}));
+
 // Mock DB module
 vi.mock('../../src/shared/db.js', () => ({
   db: {
@@ -130,23 +140,25 @@ vi.mock('../../src/shared/logger.js', () => {
   };
 });
 
+const mockEnv = vi.hoisted(() => ({
+  MIROFISH_API_URL: 'http://localhost:5000' as string | undefined,
+  DEFAULT_AGENT_COUNT: 4096,
+  DEFAULT_ROUND_COUNT: 5,
+  DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
+  REDIS_URL: 'redis://localhost:6379',
+  PORT: 3000,
+  NODE_ENV: 'test',
+  LOG_LEVEL: 'silent',
+  POLL_INTERVAL_MINUTES: 60,
+  DATA_RETENTION_DAYS: 90,
+  SELF_REGISTRATION_ENABLED: true,
+  NOTIFICATION_HUB_ENABLED: false,
+  DEMO_MODE: false,
+}));
+
 // Mock env
 vi.mock('../../src/config/env.js', () => ({
-  env: {
-    MIROFISH_API_URL: 'http://localhost:5000',
-    DEFAULT_AGENT_COUNT: 4096,
-    DEFAULT_ROUND_COUNT: 5,
-    DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
-    REDIS_URL: 'redis://localhost:6379',
-    PORT: 3000,
-    NODE_ENV: 'test',
-    LOG_LEVEL: 'silent',
-    POLL_INTERVAL_MINUTES: 60,
-    DATA_RETENTION_DAYS: 90,
-    SELF_REGISTRATION_ENABLED: true,
-    NOTIFICATION_HUB_ENABLED: false,
-    DEMO_MODE: false,
-  },
+  env: mockEnv,
 }));
 
 // Import after mocks
@@ -244,6 +256,7 @@ function setupSuccessfulMirofishMocks() {
 describe('runSimulation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockEnv.MIROFISH_API_URL = 'http://localhost:5000';
     setupSuccessfulDbMocks();
     setupSuccessfulMirofishMocks();
   });
@@ -473,6 +486,74 @@ describe('runSimulation', () => {
   // ── Failure path preserves original error ────────────────────────
 
   describe('catch block resilience', () => {
+    it('should fail closed without inserting a row when MIROFISH_API_URL is unset (direct call)', async () => {
+      mockEnv.MIROFISH_API_URL = undefined;
+
+      await expect(
+        runSimulation({
+          scenarioId: 'scenario-001',
+          tenantId: 'tenant-001',
+        }),
+      ).rejects.toThrow(/MIROFISH_API_URL is required/i);
+
+      expect(mocks.dbInsert).not.toHaveBeenCalled();
+      expect(mocks.dbUpdate).not.toHaveBeenCalled();
+      expect(mocks.publishEvent).not.toHaveBeenCalled();
+    });
+
+    it('should transition worker-provided simulationId to failed and emit simulation.failed when MIROFISH_API_URL is unset', async () => {
+      mockEnv.MIROFISH_API_URL = undefined;
+      let selectCallCount = 0;
+      mocks.dbSelect.mockImplementation(() => ({
+        from: vi.fn().mockReturnValue({
+          where: vi.fn().mockImplementation(() => {
+            selectCallCount++;
+            if (selectCallCount === 1) {
+              return Promise.resolve([testScenario()]);
+            }
+            return Promise.resolve([{ id: 'worker-sim-001' }]);
+          }),
+        }),
+      }));
+
+      const updatePayloads: Array<Record<string, unknown>> = [];
+      mocks.dbUpdate.mockImplementation(() => ({
+        set: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+          updatePayloads.push(payload);
+          return {
+            where: vi.fn().mockResolvedValue([{ id: 'worker-sim-001' }]),
+          };
+        }),
+      }));
+
+      await expect(
+        runSimulation({
+          simulationId: 'worker-sim-001',
+          scenarioId: 'scenario-001',
+          tenantId: 'tenant-001',
+        }),
+      ).rejects.toThrow(/MIROFISH_API_URL is required/i);
+
+      expect(mocks.dbInsert).not.toHaveBeenCalled();
+      expect(updatePayloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            status: SIMULATION_STATUS.FAILED,
+            errorMessage: expect.stringMatching(/MIROFISH_API_URL is required/i),
+          }),
+        ]),
+      );
+      expect(mocks.publishEvent).toHaveBeenCalledWith(
+        'simulation.failed',
+        'tenant-001',
+        expect.objectContaining({
+          simulationId: 'worker-sim-001',
+          scenarioId: 'scenario-001',
+          error: expect.stringMatching(/MIROFISH_API_URL is required/i),
+        }),
+      );
+    });
+
     it('should propagate the original pipeline error even if failSimulation DB write fails', async () => {
       // Pipeline error — MiroFish 500 on the very first call
       mocks.generateOntology.mockRejectedValue(

@@ -26,8 +26,13 @@ build/
 
 # Environment files
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+
+# Keys and credentials
+**/credentials.json
+**/*.key
+**/*.pem
 
 # TypeScript
 *.tsbuildinfo

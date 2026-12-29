@@ -141,7 +141,7 @@ describe('createShutdownHandler', () => {
     expect(exit).toHaveBeenCalledWith(1);
   });
 
-  it('continues to later resources even if app.close throws (via catch in handler)', async () => {
+  it('continues to later resources even if app.close throws and still exits with 1', async () => {
     const exit = vi.fn();
     const closeDb = vi.fn(async () => {});
     const closeRedis = vi.fn(async () => {});
@@ -155,7 +155,19 @@ describe('createShutdownHandler', () => {
 
     await shutdown('SIGTERM');
 
-    // On failure we exit(1); later steps are NOT called (first-error-wins semantics)
+    expect(closeRedis).toHaveBeenCalledTimes(1);
+    expect(closeDb).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it('supports a forced exit code after cleaning up resources', async () => {
+    const exit = vi.fn();
+    const closeDb = vi.fn(async () => {});
+    const shutdown = createShutdownHandler({ closeDb, exit });
+
+    await shutdown('listen-error', 1);
+
+    expect(closeDb).toHaveBeenCalledTimes(1);
     expect(exit).toHaveBeenCalledWith(1);
   });
 

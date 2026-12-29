@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { logger, createChildLogger } from '../../src/shared/logger.js';
+import { logger, createChildLogger, LOG_REDACT_PATHS } from '../../src/shared/logger.js';
 
 describe('logger', () => {
   it('should be a Pino logger instance', () => {
@@ -64,5 +64,40 @@ describe('createChildLogger', () => {
     expect(bindings1.module).toBe('child1');
     expect(bindings2.module).toBe('child2');
     expect(bindings1.module).not.toBe(bindings2.module);
+  });
+
+  it('should redact sensitive fields using LOG_REDACT_PATHS', async () => {
+    const { Writable } = await import('node:stream');
+    const pino = (await import('pino')).default;
+    const chunks: string[] = [];
+    const dest = new Writable({
+      write(chunk, _encoding, callback) {
+        chunks.push(chunk.toString());
+        callback();
+      },
+    });
+    const testLog = pino({ redact: { paths: LOG_REDACT_PATHS, censor: '[REDACTED]' } }, dest);
+    testLog.info(
+      {
+        req: { headers: { authorization: 'Bearer secret', 'x-api-key': 'sig_secret' } },
+        ctx: { apiKey: 'sk-secret-value', password: 'pw', token: 'tok' },
+        apiKey: 'top-level-api-key',
+        token: 'top-level-token',
+        secret: 'top-level-secret',
+        password: 'top-level-password',
+        authorization: 'Bearer top-level-auth',
+      },
+      'test',
+    );
+    const output = chunks.join('');
+    expect(output).not.toContain('sk-secret-value');
+    expect(output).not.toContain('sig_secret');
+    expect(output).not.toContain('Bearer secret');
+    expect(output).not.toContain('top-level-api-key');
+    expect(output).not.toContain('top-level-token');
+    expect(output).not.toContain('top-level-secret');
+    expect(output).not.toContain('top-level-password');
+    expect(output).not.toContain('top-level-auth');
+    expect(output).toContain('[REDACTED]');
   });
 });

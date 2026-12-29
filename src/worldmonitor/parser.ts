@@ -5,52 +5,65 @@ import { ValidationError } from '../shared/errors.js';
 
 import type { SimPackage } from './types.js';
 
+// ── Payload bounds ─────────────────────────────────────────────────────
+
+const MAX_SHORT_STRING = 500;
+const MAX_LONG_STRING = 10_000;
+const MAX_THEATERS = 100;
+const MAX_RAW_ENTITIES = 500;
+const MAX_EVENT_SEEDS = 200;
+const MAX_CONSTRAINTS = 200;
+const MAX_ENTITY_ITEMS = 100;
+
 // ── Zod schemas ────────────────────────────────────────────────────────
 
+const shortText = z.string().min(1).max(MAX_SHORT_STRING);
+const boundedText = z.string().max(MAX_LONG_STRING);
+
 const entityRelationshipSchema = z.object({
-  target: z.string().min(1),
-  type: z.string().min(1),
+  target: shortText,
+  type: shortText,
 });
 
 const theaterSchema = z.object({
-  label: z.string().min(1),
-  region: z.string().min(1),
-  route: z.string().optional(),
-  commodity: z.string().optional(),
-  stateKind: z.string().min(1),
+  label: shortText,
+  region: shortText,
+  route: z.string().max(MAX_SHORT_STRING).optional(),
+  commodity: z.string().max(MAX_SHORT_STRING).optional(),
+  stateKind: shortText,
   rankingScore: z.number().min(0).max(1),
 });
 
 const entitySchema = z.object({
-  name: z.string().min(1),
-  class: z.string().min(1),
-  stance: z.string().min(1),
-  objectives: z.array(z.string()),
-  constraints: z.array(z.string()),
-  relationships: z.array(entityRelationshipSchema),
+  name: shortText,
+  class: shortText,
+  stance: shortText,
+  objectives: z.array(boundedText).max(MAX_ENTITY_ITEMS),
+  constraints: z.array(boundedText).max(MAX_ENTITY_ITEMS),
+  relationships: z.array(entityRelationshipSchema).max(MAX_ENTITY_ITEMS),
 });
 
 const eventSeedSchema = z.object({
-  type: z.string().min(1),
-  summary: z.string().min(1),
-  timing: z.string().min(1),
+  type: shortText,
+  summary: z.string().min(1).max(MAX_LONG_STRING),
+  timing: shortText,
   strength: z.number().min(0).max(1),
 });
 
 const constraintsSchema = z.object({
-  hard: z.array(z.string()),
-  soft: z.array(z.string()),
+  hard: z.array(boundedText).max(MAX_CONSTRAINTS),
+  soft: z.array(boundedText).max(MAX_CONSTRAINTS),
 });
 
 const simPackageSchema = z.object({
-  runId: z.string().min(1),
-  timestamp: z.string().min(1),
-  title: z.string().min(1),
-  selectedTheaters: z.array(theaterSchema),
-  entities: z.array(entitySchema),
-  eventSeeds: z.array(eventSeedSchema),
+  runId: shortText,
+  timestamp: shortText,
+  title: shortText,
+  selectedTheaters: z.array(theaterSchema).max(MAX_THEATERS),
+  entities: z.array(entitySchema).max(MAX_RAW_ENTITIES),
+  eventSeeds: z.array(eventSeedSchema).max(MAX_EVENT_SEEDS),
   constraints: constraintsSchema,
-  simulationRequirement: z.string().min(1),
+  simulationRequirement: z.string().min(1).max(MAX_LONG_STRING),
 });
 
 // ── Helpers ────────────────────────────────────────────────────────────
@@ -246,6 +259,18 @@ function sanitizePackage(pkg: SimPackage): SimPackage {
  * @throws {ValidationError} if the input does not match the expected shape
  */
 export function parseSimPackage(raw: unknown): SimPackage {
+  if (isRecord(raw)) {
+    if (Array.isArray(raw.selectedTheaters) && raw.selectedTheaters.length > MAX_THEATERS) {
+      throw new ValidationError(`Invalid SimPackage: selectedTheaters exceeds maximum of ${MAX_THEATERS}`);
+    }
+    if (Array.isArray(raw.entities) && raw.entities.length > MAX_RAW_ENTITIES) {
+      throw new ValidationError(`Invalid SimPackage: entities exceeds maximum of ${MAX_RAW_ENTITIES}`);
+    }
+    if (Array.isArray(raw.eventSeeds) && raw.eventSeeds.length > MAX_EVENT_SEEDS) {
+      throw new ValidationError(`Invalid SimPackage: eventSeeds exceeds maximum of ${MAX_EVENT_SEEDS}`);
+    }
+  }
+
   const result = simPackageSchema.safeParse(normalizeCurrentPackage(raw));
 
   if (!result.success) {

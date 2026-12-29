@@ -42,7 +42,7 @@ export class SwarmApiClient {
     simulationId: string,
   ): Promise<SimulationReportResponse> {
     return this.fetchJson<SimulationReportResponse>(
-      `/api/simulations/${simulationId}/report`,
+      `/api/simulations/${encodeURIComponent(simulationId)}/report`,
     );
   }
 
@@ -66,6 +66,8 @@ export class SwarmApiClient {
 
   private async fetchJson<T>(path: string): Promise<T> {
     const response = await fetch(`${this.baseUrl}${path}`, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
       headers: {
         'X-API-Key': this.apiKey,
         'Content-Type': 'application/json',
