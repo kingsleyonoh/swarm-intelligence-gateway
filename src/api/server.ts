@@ -22,6 +22,7 @@ import { metricsRoutes } from './routes/metrics.js';
 export function buildApp(opts: FastifyServerOptions = {}): FastifyInstance {
   const app = Fastify({
     logger: opts.logger ?? true,
+    bodyLimit: 1_048_576,
     ...opts,
   });
 

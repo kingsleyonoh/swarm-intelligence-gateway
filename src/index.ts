@@ -34,6 +34,7 @@ import { startPollerCron } from './jobs/poll-worldmonitor.js';
 import { startCleanupCron } from './jobs/cleanup.js';
 import { tenants } from './db/schema.js';
 import { captureError, flushTelemetry, initTelemetry } from './shared/sentry.js';
+import { sanitizeErrorMessage } from './shared/sanitize.js';
 
 // ── Types ───────────────────────────────────────────────────────────
 
@@ -81,62 +82,67 @@ export function createShutdownHandler(resources: ShutdownResources) {
   let shuttingDown = false;
   const exit = resources.exit ?? process.exit.bind(process);
 
-  return async function shutdown(signal: string): Promise<void> {
+  return async function shutdown(signal: string, forcedExitCode?: number): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
 
     logger.info({ signal }, 'Shutting down gracefully...');
 
-    try {
-      if (resources.app) {
-        await resources.app.close();
-        logger.info('Fastify server closed');
-      }
+    const errors: unknown[] = [];
 
-      if (resources.cronTask) {
-        resources.cronTask.stop();
-        logger.info('Poller cron stopped');
+    const runStep = async (label: string, fn: () => unknown | Promise<unknown>) => {
+      try {
+        await fn();
+        logger.info(label);
+      } catch (err) {
+        errors.push(err);
+        logger.error(
+          { step: label, error: sanitizeErrorMessage(err) },
+          'Error during shutdown step',
+        );
       }
+    };
 
-      if (resources.cleanupCronTask) {
-        resources.cleanupCronTask.stop();
-        logger.info('Cleanup cron stopped');
-      }
-
-      if (resources.worker) {
-        await resources.worker.close();
-        logger.info('BullMQ worker closed');
-      }
-
-      if (resources.queue) {
-        await resources.queue.close();
-        logger.info('Queue closed');
-      }
-
-      if (resources.closeRedis) {
-        await resources.closeRedis();
-        logger.info('Redis closed');
-      }
-
-      if (resources.closeDb) {
-        await resources.closeDb();
-        logger.info('Database closed');
-      }
-
-      if (resources.flushTelemetry) {
-        await resources.flushTelemetry();
-        logger.info('Telemetry flushed');
-      }
-
-      logger.info('Shutdown complete');
-      exit(0);
-    } catch (err) {
-      logger.error(
-        { error: (err as Error).message },
-        'Error during shutdown',
-      );
-      exit(1);
+    if (resources.app) {
+      await runStep('Fastify server closed', () => resources.app!.close());
     }
+
+    if (resources.cronTask) {
+      await runStep('Poller cron stopped', () => resources.cronTask!.stop());
+    }
+
+    if (resources.cleanupCronTask) {
+      await runStep('Cleanup cron stopped', () => resources.cleanupCronTask!.stop());
+    }
+
+    if (resources.worker) {
+      await runStep('BullMQ worker closed', () => resources.worker!.close());
+    }
+
+    if (resources.queue) {
+      await runStep('Queue closed', () => resources.queue!.close());
+    }
+
+    if (resources.closeRedis) {
+      await runStep('Redis closed', () => resources.closeRedis!());
+    }
+
+    if (resources.closeDb) {
+      await runStep('Database closed', () => resources.closeDb!());
+    }
+
+    if (resources.flushTelemetry) {
+      await runStep('Telemetry flushed', () => resources.flushTelemetry!());
+    }
+
+    if (errors.length > 0) {
+      logger.error({ errorCount: errors.length }, 'Shutdown completed with errors');
+      exit(1);
+      return;
+    }
+
+    logger.info('Shutdown complete');
+    exit(forcedExitCode ?? 0);
   };
 }
 
@@ -214,14 +220,14 @@ export async function main(): Promise<void> {
   process.on('uncaughtException', (err) => {
     captureError(err, { source: 'uncaughtException' });
     logger.fatal(
-      { error: err.message, stack: err.stack },
+      { error: sanitizeErrorMessage(err) },
       'Uncaught exception',
     );
     void shutdown('uncaughtException');
   });
   process.on('unhandledRejection', (reason) => {
     captureError(reason, { source: 'unhandledRejection' });
-    logger.fatal({ reason: String(reason) }, 'Unhandled rejection');
+    logger.fatal({ reason: sanitizeErrorMessage(reason) }, 'Unhandled rejection');
     void shutdown('unhandledRejection');
   });
 
@@ -232,10 +238,10 @@ export async function main(): Promise<void> {
   } catch (err) {
     captureError(err, { source: 'server.listen' });
     logger.error(
-      { error: (err as Error).message },
+      { error: sanitizeErrorMessage(err) },
       'Failed to start server',
     );
-    process.exit(1);
+    await shutdown('listen-error', 1);
   }
 }
 

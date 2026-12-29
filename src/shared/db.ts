@@ -26,5 +26,5 @@ export const db = drizzle(client);
  * to ensure in-flight queries complete before the process exits.
  */
 export async function closeDb(): Promise<void> {
-  await client.end();
+  await client.end({ timeout: 5 });
 }

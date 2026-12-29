@@ -130,23 +130,25 @@ vi.mock('../../src/shared/logger.js', () => {
   };
 });
 
+const mockEnv = vi.hoisted(() => ({
+  MIROFISH_API_URL: 'http://localhost:5000' as string | undefined,
+  DEFAULT_AGENT_COUNT: 4096,
+  DEFAULT_ROUND_COUNT: 5,
+  DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
+  REDIS_URL: 'redis://localhost:6379',
+  PORT: 3000,
+  NODE_ENV: 'test',
+  LOG_LEVEL: 'silent',
+  POLL_INTERVAL_MINUTES: 60,
+  DATA_RETENTION_DAYS: 90,
+  SELF_REGISTRATION_ENABLED: true,
+  NOTIFICATION_HUB_ENABLED: false,
+  DEMO_MODE: false,
+}));
+
 // Mock env
 vi.mock('../../src/config/env.js', () => ({
-  env: {
-    MIROFISH_API_URL: 'http://localhost:5000',
-    DEFAULT_AGENT_COUNT: 4096,
-    DEFAULT_ROUND_COUNT: 5,
-    DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
-    REDIS_URL: 'redis://localhost:6379',
-    PORT: 3000,
-    NODE_ENV: 'test',
-    LOG_LEVEL: 'silent',
-    POLL_INTERVAL_MINUTES: 60,
-    DATA_RETENTION_DAYS: 90,
-    SELF_REGISTRATION_ENABLED: true,
-    NOTIFICATION_HUB_ENABLED: false,
-    DEMO_MODE: false,
-  },
+  env: mockEnv,
 }));
 
 // Import after mocks
@@ -244,6 +246,7 @@ function setupSuccessfulMirofishMocks() {
 describe('runSimulation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockEnv.MIROFISH_API_URL = 'http://localhost:5000';
     setupSuccessfulDbMocks();
     setupSuccessfulMirofishMocks();
   });
@@ -473,6 +476,17 @@ describe('runSimulation', () => {
   // ── Failure path preserves original error ────────────────────────
 
   describe('catch block resilience', () => {
+    it('should fail closed when MIROFISH_API_URL is unset', async () => {
+      mockEnv.MIROFISH_API_URL = undefined;
+
+      await expect(
+        runSimulation({
+          scenarioId: 'scenario-001',
+          tenantId: 'tenant-001',
+        }),
+      ).rejects.toThrow(/MIROFISH_API_URL is required/i);
+    });
+
     it('should propagate the original pipeline error even if failSimulation DB write fails', async () => {
       // Pipeline error — MiroFish 500 on the very first call
       mocks.generateOntology.mockRejectedValue(

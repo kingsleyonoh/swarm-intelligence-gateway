@@ -184,7 +184,9 @@ export async function simulationActionRoutes(app: FastifyInstance): Promise<void
             eq(predictions.simulationId, id),
             eq(predictions.tenantId, tenant.id),
           ),
-        );
+        )
+        .orderBy(desc(predictions.createdAt))
+        .limit(500);
 
       return reply.send({
         report: simulation.report ?? '',

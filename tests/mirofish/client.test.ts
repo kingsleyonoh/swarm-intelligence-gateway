@@ -356,5 +356,58 @@ describe('MirofishClient', () => {
       expect(result).toEqual({ report: 'Report text' });
       expect(mocks.request).toHaveBeenCalledTimes(2);
     });
+
+    it('should encode simulationId in URL paths', async () => {
+      mocks.request.mockResolvedValue(mockResponse(200, { report: 'ok' }));
+
+      await client.getReport('../admin/secret');
+
+      expect(mocks.request.mock.calls[0][0]).toBe(
+        'http://localhost:5000/api/report/by-simulation/..%2Fadmin%2Fsecret',
+      );
+    });
+  });
+
+  // ── Security & timeout hardening ───────────────────────────────────
+
+  describe('security and timeout guards', () => {
+    it('should apply timeout options on every request', async () => {
+      mocks.request.mockResolvedValue(mockResponse(200, { report: 'ok' }));
+
+      await client.getReport('sim-001');
+
+      expect(mocks.request).toHaveBeenCalledWith(
+        'http://localhost:5000/api/report/by-simulation/sim-001',
+        expect.objectContaining({
+          headersTimeout: 30_000,
+          bodyTimeout: 30_000,
+          signal: expect.any(AbortSignal),
+        }),
+      );
+    });
+
+    it('should reject 3xx redirect responses instead of following them', async () => {
+      mocks.request.mockResolvedValue({
+        statusCode: 302,
+        body: { dump: vi.fn().mockResolvedValue(undefined), text: vi.fn(), json: vi.fn() },
+      });
+
+      await expect(client.getReport('sim-001')).rejects.toThrow(/redirect rejected/i);
+    });
+
+    it('should sanitize secrets and truncate upstream error bodies', async () => {
+      const leakyBody = `Authorization: Bearer super-secret-token-12345 ${'x'.repeat(500)}`;
+      mocks.request.mockResolvedValue({
+        statusCode: 502,
+        body: { text: vi.fn().mockResolvedValue(leakyBody), json: vi.fn() },
+      });
+
+      await expect(client.getReport('sim-001')).rejects.toSatisfy((error: unknown) => {
+        const msg = (error as Error).message;
+        return !msg.includes('super-secret-token-12345')
+          && msg.includes('[REDACTED]')
+          && msg.includes('[truncated]');
+      });
+    });
   });
 });

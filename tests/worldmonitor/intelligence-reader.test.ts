@@ -10,19 +10,40 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // ── Hoisted mocks ────────────────────────────────────────────────────
 
 const mocks = vi.hoisted(() => {
-  const redisKeys = vi.fn();
-  const redisHgetall = vi.fn();
+  const redisScan = vi.fn();
   const redisLrange = vi.fn();
   const redisQuit = vi.fn().mockResolvedValue('OK');
   const redisConnect = vi.fn().mockResolvedValue(undefined);
+  const pipelineExec = vi.fn();
+  const pipelineHgetall = vi.fn();
+  const redisPipeline = vi.fn(() => {
+    const queuedKeys: string[] = [];
+    const chain = {
+      hgetall: (key: string) => {
+        pipelineHgetall(key);
+        queuedKeys.push(key);
+        return chain;
+      },
+      exec: () => pipelineExec(queuedKeys),
+    };
+    return chain;
+  });
 
-  return { redisKeys, redisHgetall, redisLrange, redisQuit, redisConnect };
+  return {
+    redisScan,
+    redisLrange,
+    redisQuit,
+    redisConnect,
+    redisPipeline,
+    pipelineHgetall,
+    pipelineExec,
+  };
 });
 
 vi.mock('ioredis', () => {
   class MockRedis {
-    keys = mocks.redisKeys;
-    hgetall = mocks.redisHgetall;
+    scan = mocks.redisScan;
+    pipeline = mocks.redisPipeline;
     lrange = mocks.redisLrange;
     quit = mocks.redisQuit;
     connect = mocks.redisConnect;
@@ -46,22 +67,24 @@ vi.mock('../../src/shared/logger.js', () => {
   };
 });
 
+const mockEnv = vi.hoisted(() => ({
+  WORLDMONITOR_REDIS_URL: 'redis://worldmonitor:6382' as string | undefined,
+  REDIS_URL: 'redis://localhost:6383',
+  DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
+  PORT: 3000,
+  NODE_ENV: 'test',
+  LOG_LEVEL: 'silent',
+  POLL_INTERVAL_MINUTES: 60,
+  DEFAULT_AGENT_COUNT: 4096,
+  DEFAULT_ROUND_COUNT: 5,
+  DATA_RETENTION_DAYS: 90,
+  SELF_REGISTRATION_ENABLED: true,
+  NOTIFICATION_HUB_ENABLED: false,
+  DEMO_MODE: false,
+}));
+
 vi.mock('../../src/config/env.js', () => ({
-  env: {
-    WORLDMONITOR_REDIS_URL: 'redis://worldmonitor:6382',
-    REDIS_URL: 'redis://localhost:6383',
-    DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
-    PORT: 3000,
-    NODE_ENV: 'test',
-    LOG_LEVEL: 'silent',
-    POLL_INTERVAL_MINUTES: 60,
-    DEFAULT_AGENT_COUNT: 4096,
-    DEFAULT_ROUND_COUNT: 5,
-    DATA_RETENTION_DAYS: 90,
-    SELF_REGISTRATION_ENABLED: true,
-    NOTIFICATION_HUB_ENABLED: false,
-    DEMO_MODE: false,
-  },
+  env: mockEnv,
 }));
 
 const { readIntelligence } = await import(
@@ -113,23 +136,27 @@ function forecastHistoryEntry() {
 describe('readIntelligence', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockEnv.WORLDMONITOR_REDIS_URL = 'redis://worldmonitor:6382';
     mocks.redisConnect.mockResolvedValue(undefined);
+    mocks.pipelineExec.mockResolvedValue([]);
   });
 
-  it('should return stories sorted by currentScore descending', async () => {
-    mocks.redisKeys.mockResolvedValue([
-      'story:track:v1:aaa',
-      'story:track:v1:bbb',
-      'story:track:v1:ccc',
+  it('should return stories sorted by currentScore descending using SCAN + pipeline', async () => {
+    mocks.redisScan.mockResolvedValueOnce([
+      '0',
+      ['story:track:v1:aaa', 'story:track:v1:bbb', 'story:track:v1:ccc'],
     ]);
-    mocks.redisHgetall
-      .mockResolvedValueOnce(storyHash({ title: 'Low', currentScore: '10' }))
-      .mockResolvedValueOnce(storyHash({ title: 'High', currentScore: '99' }))
-      .mockResolvedValueOnce(storyHash({ title: 'Mid', currentScore: '50' }));
+    mocks.pipelineExec.mockResolvedValueOnce([
+      [null, storyHash({ title: 'Low', currentScore: '10' })],
+      [null, storyHash({ title: 'High', currentScore: '99' })],
+      [null, storyHash({ title: 'Mid', currentScore: '50' })],
+    ]);
     mocks.redisLrange.mockResolvedValue([]);
 
     const result = await readIntelligence();
 
+    expect(mocks.redisScan).toHaveBeenCalledWith('0', 'MATCH', 'story:track:v1:*', 'COUNT', 100);
+    expect(mocks.redisPipeline).toHaveBeenCalledTimes(1);
     expect(result.stories).toHaveLength(3);
     expect(result.stories[0].title).toBe('High');
     expect(result.stories[0].currentScore).toBe(99);
@@ -138,7 +165,7 @@ describe('readIntelligence', () => {
   });
 
   it('should return forecasts from history list', async () => {
-    mocks.redisKeys.mockResolvedValue([]);
+    mocks.redisScan.mockResolvedValueOnce(['0', []]);
     mocks.redisLrange.mockResolvedValue([forecastHistoryEntry()]);
 
     const result = await readIntelligence();
@@ -167,28 +194,33 @@ describe('readIntelligence', () => {
     expect(result.fetchedAt).toBeDefined();
   });
 
+  it('should fail closed without connecting when WORLDMONITOR_REDIS_URL is unset', async () => {
+    mockEnv.WORLDMONITOR_REDIS_URL = undefined;
+
+    const result = await readIntelligence();
+
+    expect(result.stories).toEqual([]);
+    expect(result.forecasts).toEqual([]);
+    expect(mocks.redisConnect).not.toHaveBeenCalled();
+  });
+
   it('should limit stories to 50', async () => {
-    // Generate 60 story keys
     const keys = Array.from({ length: 60 }, (_, i) => `story:track:v1:s${i}`);
-    mocks.redisKeys.mockResolvedValue(keys);
-    // Each HGETALL returns a story with score = index (so they all differ)
-    for (let i = 0; i < 60; i++) {
-      mocks.redisHgetall.mockResolvedValueOnce(
-        storyHash({ title: `Story ${i}`, currentScore: String(i) }),
-      );
-    }
+    mocks.redisScan.mockResolvedValueOnce(['0', keys]);
+    mocks.pipelineExec.mockResolvedValueOnce(
+      keys.map((_, i) => [null, storyHash({ title: `Story ${i}`, currentScore: String(i) })]),
+    );
     mocks.redisLrange.mockResolvedValue([]);
 
     const result = await readIntelligence();
 
     expect(result.stories).toHaveLength(50);
-    // Top 50 by score: stories 59 down to 10
     expect(result.stories[0].currentScore).toBe(59);
     expect(result.stories[49].currentScore).toBe(10);
   });
 
   it('should include a fetchedAt ISO timestamp', async () => {
-    mocks.redisKeys.mockResolvedValue([]);
+    mocks.redisScan.mockResolvedValueOnce(['0', []]);
     mocks.redisLrange.mockResolvedValue([]);
 
     const result = await readIntelligence();
@@ -198,7 +230,7 @@ describe('readIntelligence', () => {
   });
 
   it('should disconnect Redis client after reading', async () => {
-    mocks.redisKeys.mockResolvedValue([]);
+    mocks.redisScan.mockResolvedValueOnce(['0', []]);
     mocks.redisLrange.mockResolvedValue([]);
 
     await readIntelligence();
@@ -207,8 +239,8 @@ describe('readIntelligence', () => {
   });
 
   it('should handle empty forecast history gracefully', async () => {
-    mocks.redisKeys.mockResolvedValue(['story:track:v1:a']);
-    mocks.redisHgetall.mockResolvedValueOnce(storyHash());
+    mocks.redisScan.mockResolvedValueOnce(['0', ['story:track:v1:a']]);
+    mocks.pipelineExec.mockResolvedValueOnce([[null, storyHash()]]);
     mocks.redisLrange.mockResolvedValue([]);
 
     const result = await readIntelligence();

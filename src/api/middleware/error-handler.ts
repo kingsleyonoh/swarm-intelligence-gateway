@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyError } from 'fastify';
 import { AppError } from '../../shared/errors.js';
 import { logger } from '../../shared/logger.js';
 import { captureError } from '../../shared/sentry.js';
+import { sanitizeErrorMessage, sanitizeUrlForLog } from '../../shared/sanitize.js';
 
 /**
  * Register the global error handler on the Fastify instance.
@@ -33,9 +34,13 @@ export function registerErrorHandler(app: FastifyInstance): void {
       });
     }
 
-    // Unknown / unexpected errors — log full error, return safe response
-    captureError(error, { method: request.method, url: request.url });
-    logger.error(error, 'Unhandled error');
+    // Unknown / unexpected errors — log sanitized summary, return safe response
+    const safeUrl = sanitizeUrlForLog(request.url);
+    captureError(error, { method: request.method, url: safeUrl });
+    logger.error(
+      { method: request.method, url: safeUrl, error: sanitizeErrorMessage(error) },
+      'Unhandled error',
+    );
 
     return reply.status(500).send({
       error: {

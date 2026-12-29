@@ -239,6 +239,21 @@ describe('POST /api/simulations', () => {
     expect(body.error.code).toBe('VALIDATION_ERROR');
   });
 
+  it('should return 400 when llmProvider exceeds maximum length', async () => {
+    const scenario = await createTestScenario(testTenant.id);
+    createdScenarioIds.push(scenario.id);
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/simulations',
+      headers: { 'x-api-key': testTenant.apiKey },
+      payload: { scenarioId: scenario.id, llmProvider: 'x'.repeat(101) },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe('VALIDATION_ERROR');
+  });
+
   it('should return 400 when agentCount exceeds maximum', async () => {
     const scenario = await createTestScenario(testTenant.id);
     createdScenarioIds.push(scenario.id);

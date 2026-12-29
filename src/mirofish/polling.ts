@@ -40,7 +40,7 @@ export class MirofishPoller {
     let completed: TaskStatusResponse | undefined;
     await this.until(taskId, label, timeoutMs, this.intervals.taskMs, async () => {
       const response = await this.adapter.request<Record<string, unknown>>(
-        `/api/graph/task/${taskId}`,
+        `/api/graph/task/${encodeURIComponent(taskId)}`,
         { method: 'GET' },
       );
       const data = unwrap(response) as TaskStatusResponse;
@@ -80,7 +80,7 @@ export class MirofishPoller {
   async simulation(simulationId: string, timeoutMs: number): Promise<void> {
     await this.until(simulationId, 'Simulation', timeoutMs, this.intervals.simulationMs, async () => {
       const response = await this.adapter.request<Record<string, unknown>>(
-        `/api/simulation/${simulationId}/run-status`,
+        `/api/simulation/${encodeURIComponent(simulationId)}/run-status`,
         { method: 'GET' },
       );
       const data = unwrap(response);

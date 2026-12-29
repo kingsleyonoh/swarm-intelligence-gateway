@@ -4,6 +4,7 @@ import { db } from '../../shared/db.js';
 import { redis } from '../../shared/redis.js';
 import { env } from '../../config/env.js';
 import { createChildLogger } from '../../shared/logger.js';
+import { sanitizeErrorMessage, sanitizeUrlForLog } from '../../shared/sanitize.js';
 
 const log = createChildLogger({ module: 'health' });
 
@@ -52,14 +53,21 @@ export async function checkServiceReachable(
   url: string,
 ): Promise<'ok' | 'error'> {
   try {
-    await fetch(url, {
+    const response = await fetch(url, {
       method: 'GET',
+      redirect: 'manual',
       signal: AbortSignal.timeout(5000),
     });
-    // Any HTTP response (even 404, 500) means the server is reachable
+    if (response?.body && typeof response.body.cancel === 'function') {
+      await response.body.cancel();
+    }
+    // Any HTTP response (even 404, 500, 302) means the server is reachable
     return 'ok';
   } catch (err) {
-    log.warn({ err, url }, 'Service reachability check failed');
+    log.warn(
+      { error: sanitizeErrorMessage(err), url: sanitizeUrlForLog(url) },
+      'Service reachability check failed',
+    );
     return 'error';
   }
 }

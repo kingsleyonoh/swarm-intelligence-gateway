@@ -78,8 +78,9 @@ describe('checkServiceReachable', () => {
     expect(result).toBe('error');
   });
 
-  it('should use a 5-second timeout signal', async () => {
-    global.fetch = vi.fn().mockResolvedValue({ status: 200 });
+  it('should use a 5-second timeout signal and manual redirect guard', async () => {
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    global.fetch = vi.fn().mockResolvedValue({ status: 200, body: { cancel } });
 
     await checkServiceReachable('http://localhost:5001');
 
@@ -87,9 +88,11 @@ describe('checkServiceReachable', () => {
       'http://localhost:5001',
       expect.objectContaining({
         method: 'GET',
+        redirect: 'manual',
         signal: expect.any(AbortSignal),
       }),
     );
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 });
 

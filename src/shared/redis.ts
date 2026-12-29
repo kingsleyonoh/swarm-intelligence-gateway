@@ -31,5 +31,14 @@ export const redis = createRedisClient();
  * Call from the main process SIGTERM / SIGINT handler.
  */
 export async function closeRedis(): Promise<void> {
-  await redis.quit();
+  if (redis.status === 'end') return;
+  if (redis.status === 'wait' || redis.status === 'close') {
+    redis.disconnect(false);
+    return;
+  }
+  try {
+    await redis.quit();
+  } catch {
+    redis.disconnect(false);
+  }
 }

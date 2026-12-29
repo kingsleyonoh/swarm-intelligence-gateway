@@ -72,4 +72,16 @@ describe('closeRedis', () => {
   it('should be a function', () => {
     expect(typeof closeRedis).toBe('function');
   });
+
+  it('should handle closing a lazy client that never connected without throwing', async () => {
+    const originalStatus = redis.status;
+    const disconnectSpy = vi.spyOn(redis, 'disconnect').mockImplementation(() => {});
+    try {
+      expect(originalStatus).toBe('wait');
+      await expect(closeRedis()).resolves.toBeUndefined();
+      expect(disconnectSpy).toHaveBeenCalledWith(false);
+    } finally {
+      disconnectSpy.mockRestore();
+    }
+  });
 });

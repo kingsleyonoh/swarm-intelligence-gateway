@@ -9,8 +9,34 @@ import { env } from '../config/env.js';
  * - JSON output in production / test for structured log aggregation.
  * - Base bindings include `service: 'swarm-gateway'` on every log line.
  */
+export const LOG_REDACT_PATHS = [
+  'req.headers.authorization',
+  'req.headers["x-api-key"]',
+  'req.headers["x-webhook-secret"]',
+  '*.authorization',
+  '*.apiKey',
+  '*.api_key',
+  '*.apiToken',
+  '*.token',
+  '*.secret',
+  '*.password',
+  '*.webhookSecret',
+  '*.DATABASE_URL',
+  '*.REDIS_URL',
+  '*.WORLDMONITOR_REDIS_URL',
+  '*.WORLDMONITOR_REDIS_TOKEN',
+  '*.WORLDMONITOR_R2_API_TOKEN',
+  '*.DEEPSEEK_API_KEY',
+  '*.NOTIFICATION_HUB_API_KEY',
+  '*.WEBHOOK_SECRET',
+];
+
 export const logger = pino({
   level: env.LOG_LEVEL,
+  redact: {
+    paths: LOG_REDACT_PATHS,
+    censor: '[REDACTED]',
+  },
   transport:
     env.NODE_ENV === 'development'
       ? { target: 'pino-pretty', options: { colorize: true } }

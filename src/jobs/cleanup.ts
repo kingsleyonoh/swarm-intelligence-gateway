@@ -32,6 +32,7 @@ const log = createChildLogger({ module: 'cleanup-cron' });
 
 /** Cron expression: 03:00 UTC daily. */
 const CLEANUP_SCHEDULE = '0 3 * * *';
+const CLEANUP_BATCH_SIZE = 100;
 
 export interface CleanupResult {
   /** Number of simulation rows deleted. */
@@ -40,7 +41,8 @@ export interface CleanupResult {
 
 /**
  * Delete simulations (and cascading related rows) older than the retention
- * window configured by `DATA_RETENTION_DAYS`.
+ * window configured by `DATA_RETENTION_DAYS`, in atomic batches so FK
+ * deletes never exceed parameter limits or leave partial state.
  *
  * Safe to call manually for testing or on-demand cleanup.
  */
@@ -53,28 +55,39 @@ export async function runCleanup(): Promise<CleanupResult> {
     'Starting cleanup',
   );
 
-  const oldSims = await db
-    .select({ id: simulations.id })
-    .from(simulations)
-    .where(lt(simulations.createdAt, cutoffDate));
+  let deletedSimulations = 0;
 
-  if (oldSims.length === 0) {
-    log.info('No simulations to clean up');
-    return { deletedSimulations: 0 };
+  while (true) {
+    const oldSims = await db
+      .select({ id: simulations.id })
+      .from(simulations)
+      .where(lt(simulations.createdAt, cutoffDate))
+      .limit(CLEANUP_BATCH_SIZE);
+
+    if (oldSims.length === 0) break;
+
+    const batchIds = oldSims.map((s) => s.id);
+
+    await db.transaction(async (tx) => {
+      // FK order: leaves first, simulation rows last.
+      await tx.delete(predictions).where(inArray(predictions.simulationId, batchIds));
+      await tx.delete(graphEdges).where(inArray(graphEdges.simulationId, batchIds));
+      await tx.delete(graphNodes).where(inArray(graphNodes.simulationId, batchIds));
+      await tx.delete(agentEpisodes).where(inArray(agentEpisodes.simulationId, batchIds));
+      await tx.delete(agentProfiles).where(inArray(agentProfiles.simulationId, batchIds));
+      await tx.delete(simulations).where(inArray(simulations.id, batchIds));
+    });
+
+    deletedSimulations += batchIds.length;
   }
 
-  const oldSimIds = oldSims.map((s) => s.id);
+  if (deletedSimulations === 0) {
+    log.info('No simulations to clean up');
+  } else {
+    log.info({ count: deletedSimulations }, 'Cleanup complete');
+  }
 
-  // FK order: leaves first, simulation rows last.
-  await db.delete(predictions).where(inArray(predictions.simulationId, oldSimIds));
-  await db.delete(graphEdges).where(inArray(graphEdges.simulationId, oldSimIds));
-  await db.delete(graphNodes).where(inArray(graphNodes.simulationId, oldSimIds));
-  await db.delete(agentEpisodes).where(inArray(agentEpisodes.simulationId, oldSimIds));
-  await db.delete(agentProfiles).where(inArray(agentProfiles.simulationId, oldSimIds));
-  await db.delete(simulations).where(inArray(simulations.id, oldSimIds));
-
-  log.info({ count: oldSimIds.length }, 'Cleanup complete');
-  return { deletedSimulations: oldSimIds.length };
+  return { deletedSimulations };
 }
 
 /**

@@ -16,6 +16,7 @@ import { env } from '../config/env.js';
 import { SCENARIO_SOURCE } from '../config/constants.js';
 import { db } from '../shared/db.js';
 import { createChildLogger } from '../shared/logger.js';
+import { sanitizeErrorMessage } from '../shared/sanitize.js';
 import { simulationQueue } from '../shared/queue.js';
 import { worldMonitorFailureTracker } from '../ecosystem/failure-tracker.js';
 import { scenarios } from '../db/schema.js';
@@ -59,15 +60,21 @@ export interface PollResult {
  * @param tenantId - The tenant to associate the ingested scenario with
  */
 export async function pollWorldMonitor(tenantId: string): Promise<PollResult> {
+  if (!env.WORLDMONITOR_REDIS_URL) {
+    log.debug({ tenantId }, 'WORLDMONITOR_REDIS_URL is not configured — skipping poll cycle');
+    return { ingested: false };
+  }
+
   let wmRedis: Redis | undefined;
 
   try {
     // 1. Connect to WorldMonitor Redis (external service)
-    wmRedis = new Redis(env.WORLDMONITOR_REDIS_URL ?? 'redis://localhost:6379', {
+    wmRedis = new Redis(env.WORLDMONITOR_REDIS_URL, {
       maxRetriesPerRequest: 1,
       retryStrategy: () => null, // Don't retry on poll — we'll try again next cycle
       lazyConnect: true,
       connectTimeout: 5000,
+      commandTimeout: 5000,
     });
 
     await wmRedis.connect();
@@ -152,14 +159,12 @@ export async function pollWorldMonitor(tenantId: string): Promise<PollResult> {
 
     return { ingested: true, scenarioId };
   } catch (err) {
+    const safeError = sanitizeErrorMessage(err);
     log.warn(
-      { err, tenantId, error: (err as Error).message },
+      { tenantId, error: safeError },
       'WorldMonitor poll failed, will retry next cycle',
     );
-    await worldMonitorFailureTracker.recordFailure(
-      tenantId,
-      err instanceof Error ? err.message : String(err),
-    );
+    await worldMonitorFailureTracker.recordFailure(tenantId, safeError);
     return { ingested: false };
   } finally {
     // Always clean up the WorldMonitor Redis connection
@@ -168,7 +173,7 @@ export async function pollWorldMonitor(tenantId: string): Promise<PollResult> {
         await wmRedis.quit();
       } catch (error) {
         log.debug(
-          { tenantId, error: error instanceof Error ? error.message : String(error) },
+          { tenantId, error: sanitizeErrorMessage(error) },
           'WorldMonitor Redis connection was already closed',
         );
       }

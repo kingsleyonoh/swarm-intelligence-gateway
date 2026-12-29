@@ -107,24 +107,26 @@ vi.mock('../../src/shared/logger.js', () => {
   };
 });
 
+const mockEnv = vi.hoisted(() => ({
+  WORLDMONITOR_REDIS_URL: 'redis://worldmonitor:6379' as string | undefined,
+  WORLDMONITOR_REDIS_TOKEN: undefined,
+  REDIS_URL: 'redis://localhost:6379',
+  DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
+  PORT: 3000,
+  NODE_ENV: 'test',
+  LOG_LEVEL: 'silent',
+  POLL_INTERVAL_MINUTES: 60,
+  DEFAULT_AGENT_COUNT: 4096,
+  DEFAULT_ROUND_COUNT: 5,
+  DATA_RETENTION_DAYS: 90,
+  SELF_REGISTRATION_ENABLED: true,
+  NOTIFICATION_HUB_ENABLED: false,
+  DEMO_MODE: false,
+}));
+
 // Mock env config
 vi.mock('../../src/config/env.js', () => ({
-  env: {
-    WORLDMONITOR_REDIS_URL: 'redis://worldmonitor:6379',
-    WORLDMONITOR_REDIS_TOKEN: undefined,
-    REDIS_URL: 'redis://localhost:6379',
-    DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
-    PORT: 3000,
-    NODE_ENV: 'test',
-    LOG_LEVEL: 'silent',
-    POLL_INTERVAL_MINUTES: 60,
-    DEFAULT_AGENT_COUNT: 4096,
-    DEFAULT_ROUND_COUNT: 5,
-    DATA_RETENTION_DAYS: 90,
-    SELF_REGISTRATION_ENABLED: true,
-    NOTIFICATION_HUB_ENABLED: false,
-    DEMO_MODE: false,
-  },
+  env: mockEnv,
 }));
 
 // Import after mocks are set up
@@ -135,6 +137,7 @@ describe('pollWorldMonitor', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockEnv.WORLDMONITOR_REDIS_URL = 'redis://worldmonitor:6379';
 
     // Default: Redis connect succeeds
     mocks.redisConnect.mockResolvedValue(undefined);
@@ -315,5 +318,29 @@ describe('pollWorldMonitor', () => {
       tenantId,
       error: 'DB unreachable',
     });
+  });
+
+  it('should fail closed without connecting when WORLDMONITOR_REDIS_URL is unset', async () => {
+    mockEnv.WORLDMONITOR_REDIS_URL = undefined;
+
+    const result = await pollWorldMonitor(tenantId);
+
+    expect(result).toEqual({ ingested: false });
+    expect(mocks.redisConnect).not.toHaveBeenCalled();
+  });
+
+  it('should redact secrets in logged poll error messages', async () => {
+    mocks.redisConnect.mockRejectedValue(
+      new Error('connect failed redis://user:supersecret@wm.internal:6379'),
+    );
+
+    await pollWorldMonitor(tenantId);
+
+    const warnCall = loggerMocks.warn.mock.calls.find(
+      (call) => typeof call[1] === 'string' && call[1].includes('WorldMonitor poll failed'),
+    );
+    expect(warnCall).toBeDefined();
+    expect(warnCall![0].error).not.toContain('supersecret');
+    expect(warnCall![0].error).toContain('[REDACTED]');
   });
 });

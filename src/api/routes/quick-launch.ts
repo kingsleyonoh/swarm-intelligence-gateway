@@ -23,7 +23,7 @@ import {
 // ── Request Schema ────────────────────────────────────────────────────
 
 const launchSchema = z.object({
-  templateId: z.string().min(1, 'templateId is required'),
+  templateId: z.string().trim().min(1, 'templateId is required').max(100),
 });
 
 // ── Routes ────────────────────────────────────────────────────────────

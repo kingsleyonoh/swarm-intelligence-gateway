@@ -539,6 +539,25 @@ describe('POST /api/scenarios/ingest', () => {
     expect(body.error.code).toBe('UNAUTHORIZED');
   });
 
+  it('should return 401 when webhook secret has a different length', async () => {
+    (env as any).WEBHOOK_SECRET = 'test-secret-xyz';
+
+    const pkg = validSimPackage('webhook-short');
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/scenarios/ingest',
+      headers: {
+        'x-api-key': testTenant.apiKey,
+        'x-webhook-secret': 'x',
+      },
+      payload: pkg,
+    });
+
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error.code).toBe('UNAUTHORIZED');
+  });
+
   it('should return 401 without API key regardless of webhook secret', async () => {
     (env as any).WEBHOOK_SECRET = undefined;
 
